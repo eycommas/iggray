@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var statusView: TextView
     private lateinit var groupView: TextView
+    private lateinit var beforeView: TextView
     private lateinit var limitEdit: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,12 +70,23 @@ class MainActivity : Activity() {
                 startActivityForResult(i, 42)
             }
         }
-        button("3) Curbox gri tonlama grubunu sec") { pickGroup() }
+        button("3) Limit DOLUNCA acilacak grubu sec") { pickGroup(false) }
         groupView = TextView(this).apply {
             textSize = 15f
             text = selectedGroupText()
         }
         root.addView(groupView)
+        button("3b) Limit dolana kadar ACIK kalacak grubu sec (istege bagli)") { pickGroup(true) }
+        beforeView = TextView(this).apply {
+            textSize = 15f
+            text = beforeGroupText()
+        }
+        root.addView(beforeView)
+        button("3b grubunu temizle") {
+            prefs.beforeGroupId = ""
+            prefs.beforeGroupName = ""
+            beforeView.text = beforeGroupText()
+        }
         button("4) Pil kisitlamasini kaldir") {
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
@@ -116,10 +128,15 @@ class MainActivity : Activity() {
     }
 
     private fun selectedGroupText(): String =
-        if (prefs.groupId.isEmpty()) "Secili grup: yok" else "Secili grup: ${prefs.groupName}"
+        if (prefs.groupId.isEmpty()) "Limit dolunca acilacak grup: yok"
+        else "Limit dolunca acilacak grup: ${prefs.groupName}"
+
+    private fun beforeGroupText(): String =
+        if (prefs.beforeGroupId.isEmpty()) "Limit dolana kadar acik grup: yok"
+        else "Limit dolana kadar acik grup: ${prefs.beforeGroupName}"
 
     /** Curbox'a baglanir, gri tonlama gruplarini listeler, secileni kaydeder. */
-    private fun pickGroup() {
+    private fun pickGroup(forBefore: Boolean) {
         val info = packageManager.resolveService(Intent("neth.iecal.curbox.api.BIND"), 0)
         if (info == null) {
             statusView.text = "Curbox bulunamadi / API kapali (Curbox'ta API'yi ac)"
@@ -141,7 +158,7 @@ class MainActivity : Activity() {
                     }
                     runOnUiThread {
                         try { activity.unbindService(self) } catch (_: Throwable) {}
-                        showGroupDialog(granted, json)
+                        showGroupDialog(granted, json, forBefore)
                     }
                 }.start()
             }
@@ -153,7 +170,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showGroupDialog(granted: Boolean, json: String?) {
+    private fun showGroupDialog(granted: Boolean, json: String?, forBefore: Boolean) {
         if (!granted) {
             statusView.text = "Curbox API izni yok: once 2) adimini yap"
             return
@@ -185,11 +202,17 @@ class MainActivity : Activity() {
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("Gri tonlama grubunu sec")
+            .setTitle(if (forBefore) "Limit dolana kadar acik kalacak grup" else "Limit dolunca acilacak grup")
             .setItems(labels.toTypedArray()) { _, which ->
-                prefs.groupId = ids[which]
-                prefs.groupName = names[which]
-                groupView.text = selectedGroupText()
+                if (forBefore) {
+                    prefs.beforeGroupId = ids[which]
+                    prefs.beforeGroupName = names[which]
+                    beforeView.text = beforeGroupText()
+                } else {
+                    prefs.groupId = ids[which]
+                    prefs.groupName = names[which]
+                    groupView.text = selectedGroupText()
+                }
                 statusView.text = "Grup secildi: ${names[which]}"
             }
             .setNegativeButton("Iptal", null)

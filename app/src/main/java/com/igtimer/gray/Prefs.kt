@@ -18,6 +18,15 @@ class Prefs(ctx: Context) {
         get() = p.getString("group", "") ?: ""
         set(v) = p.edit().putString("group", v).apply()
 
+    /** Limit dolana kadar ACIK tutulacak grup (istege bagli, ornegin "Instagram haric hepsi gri"). */
+    var beforeGroupId: String
+        get() = p.getString("beforeGroup", "") ?: ""
+        set(v) = p.edit().putString("beforeGroup", v).apply()
+
+    var beforeGroupName: String
+        get() = p.getString("beforeGroupName", "") ?: ""
+        set(v) = p.edit().putString("beforeGroupName", v).apply()
+
     var groupName: String
         get() = p.getString("groupName", "") ?: ""
         set(v) = p.edit().putString("groupName", v).apply()
