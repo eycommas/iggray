@@ -69,6 +69,9 @@ class MonitorService : Service() {
         // Servis durunca grayscale'i kapat ki gri takili kalmasin
         try {
             val id = prefs.groupId
+            val bid = prefs.beforeGroupId
+            // Durunca normal duruma don: normal grup acik, limit grubu kapali
+            if (bid.isNotEmpty() && bid != id) setGray(bid, true)
             if (id.isNotEmpty()) setGray(id, false)
         } catch (_: Throwable) {
         }
@@ -117,7 +120,17 @@ class MonitorService : Service() {
         // Durum degistiyse ya da 10 dakikada bir tekrar uygula (Curbox'tan elle degisirse duzelsin)
         val now = System.currentTimeMillis()
         if (lastApplied != shouldGray || now - lastApplyAt > 10 * 60_000) {
-            val result = setGray(gid, shouldGray)
+            val bid = prefs.beforeGroupId
+            val two = bid.isNotEmpty() && bid != gid
+            var result: String
+            if (shouldGray) {
+                // Once limit grubunu ac, sonra normal grubu kapat (arada renk titremesi olmasin)
+                result = setGray(gid, true)
+                if (result == "OK" && two) result = setGray(bid, false)
+            } else {
+                result = if (two) setGray(bid, true) else "OK"
+                if (result == "OK") result = setGray(gid, false)
+            }
             if (result == "OK") {
                 lastApplied = shouldGray
                 lastApplyAt = now
@@ -131,16 +144,18 @@ class MonitorService : Service() {
         // Curbox'taki gercek durumu da goster (teshis icin)
         val real = try {
             val arr = org.json.JSONArray(a.list("GRAYSCALE_GROUPS") ?: "[]")
-            var s = "?"
+            val states = HashMap<String, Boolean>()
             for (i in 0 until arr.length()) {
                 val g = arr.getJSONObject(i)
-                if (g.get("id").toString() == gid) s = if (g.optBoolean("isActive")) "ACIK" else "kapali"
+                states[g.get("id").toString()] = g.optBoolean("isActive")
             }
-            s
+            fun st(id: String) = if (states[id] == true) "ACIK" else "kapali"
+            val b = prefs.beforeGroupId
+            (if (b.isNotEmpty() && b != gid) "normal: ${st(b)} / " else "") + "limit: ${st(gid)}"
         } catch (_: Throwable) { "?" }
 
         val text = "Instagram: $usedMin/$limit dk - " + (if (shouldGray) "GRI" else "renkli") +
-            " | grup: $real"
+            " | $real"
         prefs.status = text
         updateNotification(text)
     }

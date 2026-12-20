@@ -22,7 +22,10 @@ import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.view.Gravity
+import android.text.InputType
 import android.view.View
+import android.view.WindowManager
+import android.widget.EditText
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -65,6 +68,7 @@ class MainActivity : Activity() {
     private lateinit var track: Switch
     private lateinit var limitText: TextView
     private lateinit var groupText: TextView
+    private lateinit var beforeText: TextView
     private lateinit var setupCard: LinearLayout
     private lateinit var setupList: LinearLayout
 
@@ -139,7 +143,9 @@ class MainActivity : Activity() {
         limitRow.addView(roundButton("−") { changeLimit(-1) })
         limitText = tv("", 17f, TEXT, true).apply {
             gravity = Gravity.CENTER
-            minWidth = dp(64)
+            minWidth = dp(72)
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            setOnClickListener { editLimit() }
         }
         limitRow.addView(limitText)
         limitRow.addView(roundButton("+") { changeLimit(1) })
@@ -153,17 +159,13 @@ class MainActivity : Activity() {
             }
         })
 
-        val groupRow = row().apply { setOnClickListener { pickGroup() } }
-        val groupLabel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+        beforeText = pickerRow(settings, "Normal grup", "Limit dolana kadar acik (Instagram haric gri)") {
+            pickGroup(true)
         }
-        groupLabel.addView(tv("Curbox grubu", 16f, TEXT, true))
-        groupLabel.addView(tv("Limit dolunca acilir", 13f, MUTED))
-        groupRow.addView(groupLabel)
-        groupText = tv("", 15f, ACCENT, true).apply { gravity = Gravity.END }
-        groupRow.addView(groupText)
-        settings.addView(groupRow)
+        settings.addView(divider())
+        groupText = pickerRow(settings, "Limit grubu", "Limit dolunca acilir (Instagram dahil her sey gri)") {
+            pickGroup(false)
+        }
         root.addView(settings)
 
         // --- Kurulum karti (eksik adim kalmadiysa gizlenir)
@@ -174,8 +176,8 @@ class MainActivity : Activity() {
         root.addView(setupCard)
 
         root.addView(tv(
-            "Secilen grup Curbox'ta limit dolana kadar kapali tutulur, limit dolunca acilir. " +
-                "Sayac gece yarisi sifirlanir.", 12f, MUTED
+            "Limit dolunca Normal grup kapanir, Limit grubu acilir. Limit grubu Instagram dahil " +
+                "her seyi gri yapmali, ikisini ayni anda acik birakma. Sayac gece yarisi sifirlanir.", 12f, MUTED
         ).apply { setPadding(dp(4), dp(16), dp(4), 0) })
 
         track.setOnCheckedChangeListener { btn, checked ->
@@ -232,6 +234,7 @@ class MainActivity : Activity() {
     private fun refreshTexts() {
         limitText.text = "${prefs.limitMinutes} dk"
         groupText.text = if (prefs.groupId.isEmpty()) "Sec" else prefs.groupName
+        beforeText.text = if (prefs.beforeGroupId.isEmpty()) "Yok" else prefs.beforeGroupName
     }
 
     private fun updateStatus() {
@@ -263,14 +266,34 @@ class MainActivity : Activity() {
     }
 
     private fun changeLimit(dir: Int) {
-        val v = prefs.limitMinutes
-        prefs.limitMinutes = if (dir < 0) {
-            if (v <= 5) 1 else v - 5
-        } else {
-            if (v < 5) 5 else v + 5
-        }
+        prefs.limitMinutes = maxOf(1, minOf(1440, prefs.limitMinutes + dir))
         refreshTexts()
         updateStatus()
+    }
+
+    private fun editLimit() {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(prefs.limitMinutes.toString())
+            setSelection(text.length)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Sure limiti (dakika)")
+            .setView(input)
+            .setPositiveButton("Tamam") { _, _ ->
+                val v = input.text.toString().toIntOrNull()
+                if (v != null && v in 1..1440) {
+                    prefs.limitMinutes = v
+                    refreshTexts()
+                    updateStatus()
+                } else {
+                    toast("1 ile 1440 arasi bir sayi gir")
+                }
+            }
+            .setNegativeButton("Iptal", null)
+            .create()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialog.show()
     }
 
     private fun startProblem(): String? = when {
@@ -384,7 +407,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun pickGroup() {
+    private fun pickGroup(forBefore: Boolean) {
         if (apiGranted != true) {
             toast("Once Curbox API iznini ver")
             requestCurboxPermission()
@@ -394,15 +417,20 @@ class MainActivity : Activity() {
             if (json == null) {
                 toast("Curbox grup listesi alinamadi")
             } else {
-                showGroupDialog(json)
+                showGroupDialog(json, forBefore)
             }
         }
     }
 
-    private fun showGroupDialog(json: String) {
+    private fun showGroupDialog(json: String, forBefore: Boolean) {
         val ids = ArrayList<String>()
         val names = ArrayList<String>()
         val labels = ArrayList<String>()
+        if (forBefore) {
+            ids.add("")
+            names.add("")
+            labels.add("Kullanma")
+        }
         try {
             val arr = JSONArray(json)
             for (i in 0 until arr.length()) {
@@ -418,15 +446,20 @@ class MainActivity : Activity() {
             toast("Liste okunamadi")
             return
         }
-        if (ids.isEmpty()) {
+        if (ids.size <= (if (forBefore) 1 else 0)) {
             toast("Curbox'ta gri tonlama grubu yok")
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("Limit dolunca acilacak grup")
+            .setTitle(if (forBefore) "Normal grup (limit dolana kadar)" else "Limit grubu (limit dolunca)")
             .setItems(labels.toTypedArray()) { _, which ->
-                prefs.groupId = ids[which]
-                prefs.groupName = names[which]
+                if (forBefore) {
+                    prefs.beforeGroupId = ids[which]
+                    prefs.beforeGroupName = names[which]
+                } else {
+                    prefs.groupId = ids[which]
+                    prefs.groupName = names[which]
+                }
                 refreshTexts()
             }
             .setNegativeButton("Iptal", null)
@@ -463,6 +496,33 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+    }
+
+    private fun divider(): View = View(this).apply {
+        setBackgroundColor(LINE)
+        layoutParams = LinearLayout.LayoutParams(MATCH, dp(1)).apply {
+            topMargin = dp(14)
+            bottomMargin = dp(14)
+        }
+    }
+
+    /** Baslik + alt yazi solda, secilen deger sagda olan tiklanabilir satir. Deger metnini dondurur. */
+    private fun pickerRow(parent: LinearLayout, title: String, sub: String, onClick: () -> Unit): TextView {
+        val r = row().apply { setOnClickListener { onClick() } }
+        val label = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+        }
+        label.addView(tv(title, 16f, TEXT, true))
+        label.addView(tv(sub, 12f, MUTED))
+        r.addView(label)
+        val value = tv("", 15f, ACCENT, true).apply {
+            gravity = Gravity.END
+            maxWidth = dp(130)
+        }
+        r.addView(value)
+        parent.addView(r)
+        return value
     }
 
     private fun roundButton(label: String, onClick: () -> Unit): TextView =

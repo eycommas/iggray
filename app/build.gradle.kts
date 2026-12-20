@@ -13,7 +13,7 @@ android {
         targetSdk = 34
         // Her GitHub derlemesinde versionCode otomatik artar
         versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0)
-        versionName = "2.0"
+        versionName = "2.1"
     }
 
     // Sabit imza: her derleme ayni anahtarla imzalanir, boylece guncellemeler ustune kurulur
