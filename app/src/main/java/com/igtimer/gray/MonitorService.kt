@@ -128,7 +128,19 @@ class MonitorService : Service() {
             }
         }
 
-        val text = "Instagram: $usedMin/$limit dk - " + if (shouldGray) "GRI" else "renkli"
+        // Curbox'taki gercek durumu da goster (teshis icin)
+        val real = try {
+            val arr = org.json.JSONArray(a.list("GRAYSCALE_GROUPS") ?: "[]")
+            var s = "?"
+            for (i in 0 until arr.length()) {
+                val g = arr.getJSONObject(i)
+                if (g.get("id").toString() == gid) s = if (g.optBoolean("isActive")) "ACIK" else "kapali"
+            }
+            s
+        } catch (_: Throwable) { "?" }
+
+        val text = "Instagram: $usedMin/$limit dk - " + (if (shouldGray) "GRI" else "renkli") +
+            " | grup: $real"
         prefs.status = text
         updateNotification(text)
     }
