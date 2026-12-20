@@ -23,14 +23,14 @@ jobs:
         with:
           gradle-version: 8.7
 
-      # Gercek Curbox API arayuzunu cek (varsa projedeki tahmini dosyanin ustune yazar)
-      - name: Fetch real ICurboxApi.aidl
+      # Gercek Curbox API arayuzlerini cek
+      - name: Fetch real Curbox AIDL files
         run: |
-          curl -fsSL -o /tmp/ICurboxApi.aidl \
-            https://raw.githubusercontent.com/curbox-app/curbox-android/kt-rewrite/app/src/main/aidl/neth/iecal/curbox/api/ICurboxApi.aidl \
-            && cp /tmp/ICurboxApi.aidl app/src/main/aidl/neth/iecal/curbox/api/ICurboxApi.aidl \
-            && echo "Gercek AIDL kullaniliyor" || echo "AIDL indirilemedi, tahmini dosya kullaniliyor"
-          cat app/src/main/aidl/neth/iecal/curbox/api/ICurboxApi.aidl
+          D=app/src/main/aidl/neth/iecal/curbox/api
+          B=https://raw.githubusercontent.com/curbox-app/curbox-android/kt-rewrite/app/src/main/aidl/neth/iecal/curbox/api
+          curl -fsSL -o $D/ICurboxApi.aidl $B/ICurboxApi.aidl
+          curl -fsSL -o $D/ICurboxListener.aidl $B/ICurboxListener.aidl
+          head -50 $D/ICurboxListener.aidl
 
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
