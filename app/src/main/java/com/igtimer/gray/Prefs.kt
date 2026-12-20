@@ -13,10 +13,14 @@ class Prefs(ctx: Context) {
         get() = p.getBoolean("enabled", false)
         set(v) = p.edit().putBoolean("enabled", v).apply()
 
-    /** Curbox'taki gri tonlama grubunun id'si. Bos ise Instagram iceren grup otomatik secilir. */
+    /** Kullanicinin listeden sectigi Curbox gri tonlama grubunun id'si. */
     var groupId: String
         get() = p.getString("group", "") ?: ""
         set(v) = p.edit().putString("group", v).apply()
+
+    var groupName: String
+        get() = p.getString("groupName", "") ?: ""
+        set(v) = p.edit().putString("groupName", v).apply()
 
     var status: String
         get() = p.getString("status", "Henuz calismadi") ?: ""

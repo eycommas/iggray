@@ -2,11 +2,17 @@ package com.igtimer.gray
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.AppOpsManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import android.content.ServiceConnection
 import android.os.Bundle
+import android.os.IBinder
 import android.os.Process
+import neth.iecal.curbox.api.ICurboxApi
+import org.json.JSONArray
 import android.provider.Settings
 import android.text.InputType
 import android.view.View
@@ -19,6 +25,7 @@ class MainActivity : Activity() {
 
     private lateinit var prefs: Prefs
     private lateinit var statusView: TextView
+    private lateinit var groupView: TextView
     private lateinit var limitEdit: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,7 +69,13 @@ class MainActivity : Activity() {
                 startActivityForResult(i, 42)
             }
         }
-        button("3) Pil kisitlamasini kaldir") {
+        button("3) Curbox gri tonlama grubunu sec") { pickGroup() }
+        groupView = TextView(this).apply {
+            textSize = 15f
+            text = selectedGroupText()
+        }
+        root.addView(groupView)
+        button("4) Pil kisitlamasini kaldir") {
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
         button("Baslat") {
@@ -100,6 +113,87 @@ class MainActivity : Activity() {
             statusView.text = if (resultCode == RESULT_OK) "Curbox API izni verildi"
             else "Curbox API izni reddedildi"
         }
+    }
+
+    private fun selectedGroupText(): String =
+        if (prefs.groupId.isEmpty()) "Secili grup: yok" else "Secili grup: ${prefs.groupName}"
+
+    /** Curbox'a baglanir, gri tonlama gruplarini listeler, secileni kaydeder. */
+    private fun pickGroup() {
+        val info = packageManager.resolveService(Intent("neth.iecal.curbox.api.BIND"), 0)
+        if (info == null) {
+            statusView.text = "Curbox bulunamadi / API kapali (Curbox'ta API'yi ac)"
+            return
+        }
+        val intent = Intent("neth.iecal.curbox.api.BIND").setPackage(info.serviceInfo.packageName)
+        val activity = this
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, service: IBinder) {
+                val api = ICurboxApi.Stub.asInterface(service)
+                val self = this
+                Thread {
+                    var json: String? = null
+                    var granted = false
+                    try {
+                        granted = api.isGranted
+                        if (granted) json = api.list("GRAYSCALE_GROUPS")
+                    } catch (_: Throwable) {
+                    }
+                    runOnUiThread {
+                        try { activity.unbindService(self) } catch (_: Throwable) {}
+                        showGroupDialog(granted, json)
+                    }
+                }.start()
+            }
+
+            override fun onServiceDisconnected(name: ComponentName) {}
+        }
+        if (!bindService(intent, connection, Context.BIND_AUTO_CREATE)) {
+            statusView.text = "Curbox API'ye baglanilamadi"
+        }
+    }
+
+    private fun showGroupDialog(granted: Boolean, json: String?) {
+        if (!granted) {
+            statusView.text = "Curbox API izni yok: once 2) adimini yap"
+            return
+        }
+        if (json == null) {
+            statusView.text = "Grup listesi alinamadi"
+            return
+        }
+        val ids = ArrayList<String>()
+        val labels = ArrayList<String>()
+        val names = ArrayList<String>()
+        try {
+            val arr = JSONArray(json)
+            for (i in 0 until arr.length()) {
+                val g = arr.getJSONObject(i)
+                val id = g.get("id").toString()
+                val name = g.optString("name", id)
+                val state = if (g.optBoolean("isActive")) "aktif" else "pasif"
+                ids.add(id)
+                names.add(name)
+                labels.add("$name  [$state]")
+            }
+        } catch (t: Throwable) {
+            statusView.text = "Liste okunamadi: ${t.message}"
+            return
+        }
+        if (ids.isEmpty()) {
+            statusView.text = "Curbox'ta gri tonlama grubu yok"
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Gri tonlama grubunu sec")
+            .setItems(labels.toTypedArray()) { _, which ->
+                prefs.groupId = ids[which]
+                prefs.groupName = names[which]
+                groupView.text = selectedGroupText()
+                statusView.text = "Grup secildi: ${names[which]}"
+            }
+            .setNegativeButton("Iptal", null)
+            .show()
     }
 
     private fun hasUsageAccess(): Boolean {

@@ -13,7 +13,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
-import org.json.JSONArray
 import neth.iecal.curbox.api.ICurboxApi
 
 class MonitorService : Service() {
@@ -108,14 +107,11 @@ class MonitorService : Service() {
         val usedMin = (UsageCalc.instagramMillisToday(this) / 60000).toInt()
         val shouldGray = usedMin >= limit
 
-        var gid = prefs.groupId
+        val gid = prefs.groupId
         if (gid.isEmpty()) {
-            gid = findInstagramGroup(a) ?: run {
-                prefs.status = "Curbox'ta Instagram iceren gri tonlama grubu yok"
-                updateNotification(prefs.status)
-                return
-            }
-            prefs.groupId = gid
+            prefs.status = "Once uygulamadan bir Curbox gri tonlama grubu sec"
+            updateNotification(prefs.status)
+            return
         }
 
         // Durum degistiyse ya da 10 dakikada bir tekrar uygula (Curbox'tan elle degisirse duzelsin)
@@ -144,18 +140,6 @@ class MonitorService : Service() {
             putBoolean("enable", enable)
         }
         return a.execute("SET_GRAYSCALE_GROUP", args) ?: "NULL"
-    }
-
-    private fun findInstagramGroup(a: ICurboxApi): String? {
-        val json = a.list("GRAYSCALE_GROUPS") ?: return null
-        val arr = JSONArray(json)
-        for (i in 0 until arr.length()) {
-            val g = arr.getJSONObject(i)
-            if (g.opt("apps").toString().contains(UsageCalc.INSTAGRAM)) {
-                return g.get("id").toString()
-            }
-        }
-        return null
     }
 
     private fun buildNotification(text: String): Notification {
