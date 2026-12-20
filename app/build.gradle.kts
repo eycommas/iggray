@@ -11,8 +11,19 @@ android {
         applicationId = "com.igtimer.gray"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // Her GitHub derlemesinde versionCode otomatik artar
+        versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0)
+        versionName = "1.1"
+    }
+
+    // Sabit imza: her derleme ayni anahtarla imzalanir, boylece guncellemeler ustune kurulur
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildFeatures {
