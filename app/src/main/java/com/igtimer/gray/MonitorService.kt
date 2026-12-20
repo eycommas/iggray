@@ -70,8 +70,6 @@ class MonitorService : Service() {
         try {
             val id = prefs.groupId
             if (id.isNotEmpty()) setGray(id, false)
-            val bid = prefs.beforeGroupId
-            if (bid.isNotEmpty() && bid != id) setGray(bid, true)
         } catch (_: Throwable) {
         }
         try { unbindService(conn) } catch (_: Throwable) {}
@@ -119,11 +117,7 @@ class MonitorService : Service() {
         // Durum degistiyse ya da 10 dakikada bir tekrar uygula (Curbox'tan elle degisirse duzelsin)
         val now = System.currentTimeMillis()
         if (lastApplied != shouldGray || now - lastApplyAt > 10 * 60_000) {
-            var result = setGray(gid, shouldGray)
-            val bid = prefs.beforeGroupId
-            if (result == "OK" && bid.isNotEmpty() && bid != gid) {
-                result = setGray(bid, !shouldGray)
-            }
+            val result = setGray(gid, shouldGray)
             if (result == "OK") {
                 lastApplied = shouldGray
                 lastApplyAt = now
