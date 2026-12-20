@@ -438,9 +438,15 @@ class MainActivity : Activity() {
                 val id = g.get("id").toString()
                 val name = g.optString("name", id)
                 val state = if (g.optBoolean("isActive")) "aktif" else "pasif"
+                val count = g.optInt("apps", 0)
+                val mode = when {
+                    g.optBoolean("excludeSelectedApps") && count == 0 -> "her uygulama gri"
+                    g.optBoolean("excludeSelectedApps") -> "$count uygulama haric, gerisi gri"
+                    else -> "yalniz $count uygulama gri"
+                }
                 ids.add(id)
                 names.add(name)
-                labels.add("$name   [$state]")
+                labels.add("$name   [$state]\n$mode")
             }
         } catch (t: Throwable) {
             toast("Liste okunamadi")
