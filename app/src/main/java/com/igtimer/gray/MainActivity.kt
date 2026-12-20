@@ -8,192 +8,326 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
 import neth.iecal.curbox.api.ICurboxApi
 import org.json.JSONArray
-import android.provider.Settings
-import android.text.InputType
-import android.view.View
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
 
 class MainActivity : Activity() {
 
+    private companion object {
+        const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+        const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+        const val BIND_ACTION = "neth.iecal.curbox.api.BIND"
+        const val REQ_CURBOX = 42
+        const val REQ_NOTIF = 43
+    }
+
+    private class Step(val label: String, val done: Boolean, val fix: () -> Unit)
+
+    private val BG = Color.parseColor("#0F1115")
+    private val CARD = Color.parseColor("#1A1D23")
+    private val LINE = Color.parseColor("#2A2E36")
+    private val TEXT = Color.parseColor("#ECEFF4")
+    private val MUTED = Color.parseColor("#8A93A3")
+    private val ACCENT = Color.parseColor("#4DD0B4")
+    private val GRAYC = Color.parseColor("#C9CED6")
+
     private lateinit var prefs: Prefs
-    private lateinit var statusView: TextView
-    private lateinit var groupView: TextView
-    private lateinit var limitEdit: EditText
+    private val ui = Handler(Looper.getMainLooper())
+    private var apiGranted: Boolean? = null
+    private var suppress = false
+
+    private lateinit var usageText: TextView
+    private lateinit var progress: ProgressBar
+    private lateinit var chip: TextView
+    private lateinit var serviceMsg: TextView
+    private lateinit var track: Switch
+    private lateinit var limitText: TextView
+    private lateinit var groupText: TextView
+    private lateinit var setupCard: LinearLayout
+    private lateinit var setupList: LinearLayout
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            updateStatus()
+            ui.postDelayed(this, 3000)
+        }
+    }
+
+    // ---------------------------------------------------------------- UI kurulumu
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        window.statusBarColor = BG
+        window.navigationBarColor = BG
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 96, 48, 48)
-        }
-        fun button(label: String, onClick: () -> Unit) = Button(this).apply {
-            text = label
-            setOnClickListener { onClick() }
-            root.addView(this)
+            setPadding(dp(20), dp(44), dp(20), dp(32))
         }
 
-        root.addView(TextView(this).apply {
-            text = "Instagram'in gunluk renkli suresi dolunca Curbox gri tonlamasini acar."
-            textSize = 16f
+        root.addView(tv("IG Gri", 30f, TEXT, true))
+        root.addView(tv("Instagram'in renkli suresi dolunca ekran griye doner.", 14f, MUTED).apply {
+            setPadding(0, dp(4), 0, dp(4))
         })
 
-        limitEdit = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "Limit (dakika)"
-            setText(prefs.limitMinutes.toString())
+        // --- Durum karti
+        val status = card()
+        status.addView(tv("Instagram bugun", 13f, MUTED))
+        usageText = tv("", 40f, TEXT, true)
+        status.addView(usageText)
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progressTintList = ColorStateList.valueOf(ACCENT)
+            progressBackgroundTintList = ColorStateList.valueOf(LINE)
+            layoutParams = LinearLayout.LayoutParams(MATCH, dp(8)).apply { topMargin = dp(8) }
         }
-        root.addView(limitEdit)
+        status.addView(progress)
+        chip = tv("", 15f, ACCENT, true).apply { setPadding(0, dp(12), 0, 0) }
+        status.addView(chip)
+        serviceMsg = tv("", 12f, MUTED).apply { setPadding(0, dp(4), 0, 0) }
+        status.addView(serviceMsg)
+        root.addView(status)
 
-        button("1) Kullanim erisimi izni ver") {
-            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        // --- Takip karti
+        val trackCard = card()
+        val trackRow = row()
+        val trackCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
         }
-        button("2) Curbox API iznini iste") {
-            val probe = Intent("neth.iecal.curbox.api.BIND")
-            val info = packageManager.resolveService(probe, 0)
-            if (info == null) {
-                statusView.text = "Curbox bulunamadi / API kapali (Curbox'ta API'yi ac)"
-            } else {
-                val i = Intent("neth.iecal.curbox.api.REQUEST_PERMISSION")
-                    .setPackage(info.serviceInfo.packageName)
-                @Suppress("DEPRECATION")
-                startActivityForResult(i, 42)
-            }
-        }
-        button("3) Curbox gri tonlama grubunu sec") { pickGroup() }
-        groupView = TextView(this).apply {
-            textSize = 15f
-            text = selectedGroupText()
-        }
-        root.addView(groupView)
-        button("4) Pil kisitlamasini kaldir") {
-            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        }
-        button("Baslat") {
-            prefs.limitMinutes = limitEdit.text.toString().toIntOrNull()?.coerceAtLeast(1) ?: 30
-            if (!hasUsageAccess()) {
-                statusView.text = "Once kullanim erisimi izni ver"
-            } else {
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-                prefs.enabled = true
-                startForegroundService(Intent(this, MonitorService::class.java))
-                statusView.text = "Baslatildi"
-            }
-        }
-        button("Durdur") {
-            prefs.enabled = false
-            stopService(Intent(this, MonitorService::class.java))
-            statusView.text = "Durduruldu"
-        }
-        button("Durumu yenile") { statusView.text = prefs.status }
+        trackCol.addView(tv("Takip", 17f, TEXT, true))
+        trackCol.addView(tv("Arka planda sureyi izler", 13f, MUTED))
+        trackRow.addView(trackCol)
+        track = Switch(this)
+        trackRow.addView(track)
+        trackCard.addView(trackRow)
+        root.addView(trackCard)
 
-        statusView = TextView(this).apply {
-            textSize = 16f
-            text = prefs.status
-            visibility = View.VISIBLE
-            setPadding(0, 32, 0, 0)
+        // --- Ayarlar karti
+        val settings = card()
+        val limitRow = row()
+        val limitLabel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
         }
-        root.addView(statusView)
-        setContentView(root)
+        limitLabel.addView(tv("Sure limiti", 16f, TEXT, true))
+        limitLabel.addView(tv("Gunluk renkli kullanim", 13f, MUTED))
+        limitRow.addView(limitLabel)
+        limitRow.addView(roundButton("−") { changeLimit(-1) })
+        limitText = tv("", 17f, TEXT, true).apply {
+            gravity = Gravity.CENTER
+            minWidth = dp(64)
+        }
+        limitRow.addView(limitText)
+        limitRow.addView(roundButton("+") { changeLimit(1) })
+        settings.addView(limitRow)
+
+        settings.addView(View(this).apply {
+            setBackgroundColor(LINE)
+            layoutParams = LinearLayout.LayoutParams(MATCH, dp(1)).apply {
+                topMargin = dp(14)
+                bottomMargin = dp(14)
+            }
+        })
+
+        val groupRow = row().apply { setOnClickListener { pickGroup() } }
+        val groupLabel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+        }
+        groupLabel.addView(tv("Curbox grubu", 16f, TEXT, true))
+        groupLabel.addView(tv("Limit dolunca acilir", 13f, MUTED))
+        groupRow.addView(groupLabel)
+        groupText = tv("", 15f, ACCENT, true).apply { gravity = Gravity.END }
+        groupRow.addView(groupText)
+        settings.addView(groupRow)
+        root.addView(settings)
+
+        // --- Kurulum karti (eksik adim kalmadiysa gizlenir)
+        setupCard = card()
+        setupCard.addView(tv("Kurulum", 16f, TEXT, true).apply { setPadding(0, 0, 0, dp(6)) })
+        setupList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        setupCard.addView(setupList)
+        root.addView(setupCard)
+
+        root.addView(tv(
+            "Secilen grup Curbox'ta limit dolana kadar kapali tutulur, limit dolunca acilir. " +
+                "Sayac gece yarisi sifirlanir.", 12f, MUTED
+        ).apply { setPadding(dp(4), dp(16), dp(4), 0) })
+
+        track.setOnCheckedChangeListener { btn, checked ->
+            if (suppress) return@setOnCheckedChangeListener
+            if (checked) {
+                val problem = startProblem()
+                if (problem != null) {
+                    toast(problem)
+                    suppress = true
+                    btn.isChecked = false
+                    suppress = false
+                } else {
+                    prefs.enabled = true
+                    startForegroundService(Intent(this, MonitorService::class.java))
+                }
+            } else {
+                prefs.enabled = false
+                stopService(Intent(this, MonitorService::class.java))
+            }
+            updateStatus()
+        }
+
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(BG)
+            isFillViewport = true
+            addView(root)
+        })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        suppress = true
+        track.isChecked = prefs.enabled
+        suppress = false
+        refreshTexts()
+        refreshSetup()
+        checkCurbox()
+        ui.post(ticker)
+    }
+
+    override fun onPause() {
+        ui.removeCallbacks(ticker)
+        super.onPause()
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 42) {
-            statusView.text = if (resultCode == RESULT_OK) "Curbox API izni verildi"
-            else "Curbox API izni reddedildi"
-        }
+        if (requestCode == REQ_CURBOX) checkCurbox()
     }
 
-    private fun selectedGroupText(): String =
-        if (prefs.groupId.isEmpty()) "Secili grup: yok" else "Secili grup: ${prefs.groupName}"
+    // ---------------------------------------------------------------- Durum
 
-    /** Curbox'a baglanir, gri tonlama gruplarini listeler, secileni kaydeder. */
-    private fun pickGroup() {
-        val info = packageManager.resolveService(Intent("neth.iecal.curbox.api.BIND"), 0)
+    private fun refreshTexts() {
+        limitText.text = "${prefs.limitMinutes} dk"
+        groupText.text = if (prefs.groupId.isEmpty()) "Sec" else prefs.groupName
+    }
+
+    private fun updateStatus() {
+        val limit = prefs.limitMinutes
+        val enabled = prefs.enabled
+        val hasAccess = hasUsageAccess()
+        Thread {
+            val used = if (hasAccess) (UsageCalc.instagramMillisToday(this) / 60000).toInt() else -1
+            runOnUiThread {
+                usageText.text = if (used < 0) "-- / $limit dk" else "$used / $limit dk"
+                progress.progress = if (used < 0) 0 else minOf(100, used * 100 / limit)
+                when {
+                    !enabled -> {
+                        chip.text = "●  Takip kapali"
+                        chip.setTextColor(MUTED)
+                    }
+                    used >= limit -> {
+                        chip.text = "●  Gri"
+                        chip.setTextColor(GRAYC)
+                    }
+                    else -> {
+                        chip.text = "●  Renkli"
+                        chip.setTextColor(ACCENT)
+                    }
+                }
+                serviceMsg.text = if (enabled) prefs.status else ""
+            }
+        }.start()
+    }
+
+    private fun changeLimit(dir: Int) {
+        val v = prefs.limitMinutes
+        prefs.limitMinutes = if (dir < 0) {
+            if (v <= 5) 1 else v - 5
+        } else {
+            if (v < 5) 5 else v + 5
+        }
+        refreshTexts()
+        updateStatus()
+    }
+
+    private fun startProblem(): String? = when {
+        !hasUsageAccess() -> "Once kullanim erisimi izni ver"
+        apiGranted != true -> "Once Curbox API iznini ver"
+        prefs.groupId.isEmpty() -> "Once bir Curbox grubu sec"
+        else -> null
+    }
+
+    // ---------------------------------------------------------------- Kurulum adimlari
+
+    private fun refreshSetup() {
+        val steps = listOf(
+            Step("Kullanim erisimi", hasUsageAccess()) {
+                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            },
+            Step(
+                if (apiGranted == null) "Curbox API izni (kontrol ediliyor)" else "Curbox API izni",
+                apiGranted == true
+            ) { requestCurboxPermission() },
+            Step("Bildirim izni", hasNotificationPermission()) {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
+                }
+            },
+            Step("Pil kisitlamasi kapali", isIgnoringBattery()) {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        )
+        setupList.removeAllViews()
+        for (s in steps) {
+            val r = row().apply { setPadding(0, dp(8), 0, dp(8)) }
+            r.addView(tv(if (s.done) "✓" else "○", 16f, if (s.done) ACCENT else MUTED, true).apply {
+                minWidth = dp(28)
+            })
+            r.addView(tv(s.label, 15f, if (s.done) MUTED else TEXT).apply {
+                layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+            })
+            if (!s.done) {
+                r.addView(tv("Duzelt", 14f, ACCENT, true))
+                r.setOnClickListener { s.fix() }
+            }
+            setupList.addView(r)
+        }
+        setupCard.visibility = if (steps.all { it.done }) View.GONE else View.VISIBLE
+    }
+
+    private fun requestCurboxPermission() {
+        val info = packageManager.resolveService(Intent(BIND_ACTION), 0)
         if (info == null) {
-            statusView.text = "Curbox bulunamadi / API kapali (Curbox'ta API'yi ac)"
+            toast("Curbox bulunamadi ya da API kapali. Curbox'ta Reducers > Curbox API'yi ac")
             return
         }
-        val intent = Intent("neth.iecal.curbox.api.BIND").setPackage(info.serviceInfo.packageName)
-        val activity = this
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, service: IBinder) {
-                val api = ICurboxApi.Stub.asInterface(service)
-                val self = this
-                Thread {
-                    var json: String? = null
-                    var granted = false
-                    try {
-                        granted = api.isGranted
-                        if (granted) json = api.list("GRAYSCALE_GROUPS")
-                    } catch (_: Throwable) {
-                    }
-                    runOnUiThread {
-                        try { activity.unbindService(self) } catch (_: Throwable) {}
-                        showGroupDialog(granted, json)
-                    }
-                }.start()
-            }
-
-            override fun onServiceDisconnected(name: ComponentName) {}
-        }
-        if (!bindService(intent, connection, Context.BIND_AUTO_CREATE)) {
-            statusView.text = "Curbox API'ye baglanilamadi"
-        }
-    }
-
-    private fun showGroupDialog(granted: Boolean, json: String?) {
-        if (!granted) {
-            statusView.text = "Curbox API izni yok: once 2) adimini yap"
-            return
-        }
-        if (json == null) {
-            statusView.text = "Grup listesi alinamadi"
-            return
-        }
-        val ids = ArrayList<String>()
-        val labels = ArrayList<String>()
-        val names = ArrayList<String>()
-        try {
-            val arr = JSONArray(json)
-            for (i in 0 until arr.length()) {
-                val g = arr.getJSONObject(i)
-                val id = g.get("id").toString()
-                val name = g.optString("name", id)
-                val state = if (g.optBoolean("isActive")) "aktif" else "pasif"
-                ids.add(id)
-                names.add(name)
-                labels.add("$name  [$state]")
-            }
-        } catch (t: Throwable) {
-            statusView.text = "Liste okunamadi: ${t.message}"
-            return
-        }
-        if (ids.isEmpty()) {
-            statusView.text = "Curbox'ta gri tonlama grubu yok"
-            return
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Gri tonlama grubunu sec")
-            .setItems(labels.toTypedArray()) { _, which ->
-                prefs.groupId = ids[which]
-                prefs.groupName = names[which]
-                groupView.text = selectedGroupText()
-                statusView.text = "Grup secildi: ${names[which]}"
-            }
-            .setNegativeButton("Iptal", null)
-            .show()
+        val i = Intent("neth.iecal.curbox.api.REQUEST_PERMISSION")
+            .setPackage(info.serviceInfo.packageName)
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, REQ_CURBOX)
     }
 
     private fun hasUsageAccess(): Boolean {
@@ -204,4 +338,138 @@ class MainActivity : Activity() {
         )
         return mode == AppOpsManager.MODE_ALLOWED
     }
+
+    private fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun isIgnoringBattery(): Boolean =
+        getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
+    // ---------------------------------------------------------------- Curbox baglantisi
+
+    /** Curbox'a baglanir, block'u arka planda calistirir, sonucu ana is parcaciginda done'a verir. */
+    private fun <T> curboxCall(block: (ICurboxApi) -> T?, done: (T?) -> Unit) {
+        val info = packageManager.resolveService(Intent(BIND_ACTION), 0)
+        if (info == null) {
+            done(null)
+            return
+        }
+        val intent = Intent(BIND_ACTION).setPackage(info.serviceInfo.packageName)
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, service: IBinder) {
+                val self = this
+                Thread {
+                    val result = try {
+                        block(ICurboxApi.Stub.asInterface(service))
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    runOnUiThread {
+                        try { unbindService(self) } catch (_: Throwable) {}
+                        done(result)
+                    }
+                }.start()
+            }
+
+            override fun onServiceDisconnected(name: ComponentName) {}
+        }
+        if (!bindService(intent, connection, Context.BIND_AUTO_CREATE)) done(null)
+    }
+
+    private fun checkCurbox() {
+        curboxCall({ api -> api.isGranted }) { granted ->
+            apiGranted = granted == true
+            refreshSetup()
+        }
+    }
+
+    private fun pickGroup() {
+        if (apiGranted != true) {
+            toast("Once Curbox API iznini ver")
+            requestCurboxPermission()
+            return
+        }
+        curboxCall({ api -> if (api.isGranted) api.list("GRAYSCALE_GROUPS") else null }) { json ->
+            if (json == null) {
+                toast("Curbox grup listesi alinamadi")
+            } else {
+                showGroupDialog(json)
+            }
+        }
+    }
+
+    private fun showGroupDialog(json: String) {
+        val ids = ArrayList<String>()
+        val names = ArrayList<String>()
+        val labels = ArrayList<String>()
+        try {
+            val arr = JSONArray(json)
+            for (i in 0 until arr.length()) {
+                val g = arr.getJSONObject(i)
+                val id = g.get("id").toString()
+                val name = g.optString("name", id)
+                val state = if (g.optBoolean("isActive")) "aktif" else "pasif"
+                ids.add(id)
+                names.add(name)
+                labels.add("$name   [$state]")
+            }
+        } catch (t: Throwable) {
+            toast("Liste okunamadi")
+            return
+        }
+        if (ids.isEmpty()) {
+            toast("Curbox'ta gri tonlama grubu yok")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Limit dolunca acilacak grup")
+            .setItems(labels.toTypedArray()) { _, which ->
+                prefs.groupId = ids[which]
+                prefs.groupName = names[which]
+                refreshTexts()
+            }
+            .setNegativeButton("Iptal", null)
+            .show()
+    }
+
+    // ---------------------------------------------------------------- Gorunum yardimcilari
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+
+    private fun bg(color: Int, radiusDp: Int): GradientDrawable = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radiusDp).toFloat()
+    }
+
+    private fun tv(text: String, size: Float, color: Int, bold: Boolean = false): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = size
+            setTextColor(color)
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+        }
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = bg(CARD, 20)
+        setPadding(dp(18), dp(16), dp(18), dp(16))
+        layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(14) }
+    }
+
+    private fun row(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+    }
+
+    private fun roundButton(label: String, onClick: () -> Unit): TextView =
+        tv(label, 22f, TEXT, true).apply {
+            gravity = Gravity.CENTER
+            background = bg(LINE, 22)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            setOnClickListener { onClick() }
+        }
 }
